@@ -77,7 +77,12 @@ from sglang.srt.entrypoints.openai.protocol import (
     TopLogprob,
 )
 from sglang.srt.entrypoints.openai.serving_base import OpenAIServingBase
-from sglang.srt.entrypoints.openai.serving_emopulse import emopulse_sse, final_probe_sse
+from sglang.srt.entrypoints.openai.serving_emopulse import (
+    emopulse_sse,
+    feature_record_vectors,
+    input_probe_sse,
+    output_probe_sse,
+)
 from sglang.srt.emopulse_readout import config_from_request
 from sglang.srt.entrypoints.openai.sse_utils import build_sse_content
 from sglang.srt.entrypoints.openai.usage_processor import UsageProcessor
@@ -1334,6 +1339,17 @@ class OpenAIServingChat(OpenAIServingBase):
         img_max_dynamic_patch, vid_max_dynamic_patch = _extract_max_dynamic_patch(
             request
         )
+        input_feature_capture = None
+        if request.emopulse and request.emopulse.enabled and processed_messages.prompt_ids:
+            prompt_len = len(processed_messages.prompt_ids)
+            positions = list(range(7, prompt_len, 8))
+            if prompt_len - 1 not in positions:
+                positions.append(prompt_len - 1)
+            input_feature_capture = {
+                "layers": [56],
+                "positions": {"mode": "explicit", "index": positions},
+                "encoding": "base64",
+            }
         adapted_request = GenerateReqInput(
             **prompt_kwargs,
             image_data=processed_messages.image_data,
@@ -1364,6 +1380,7 @@ class OpenAIServingChat(OpenAIServingBase):
             emopulse_interval=(
                 request.emopulse.interval if request.emopulse and request.emopulse.enabled else 0
             ),
+            feature_capture=input_feature_capture,
             return_routed_experts=request.return_routed_experts,
             routed_experts_start_len=request.routed_experts_start_len,
             rid=request.rid,
@@ -2105,6 +2122,8 @@ class OpenAIServingChat(OpenAIServingBase):
         emopulse_config = config_from_request(request)
         pulse_step = 0
         pulse_text = []
+        input_probe_sent = False
+        input_feature_sent = set()
         routed_experts = {}
         cached_tokens_details = {}
         spec_tokens_details = {}
@@ -2157,6 +2176,29 @@ class OpenAIServingChat(OpenAIServingBase):
                 image_tokens[index] = content["meta_info"].get("image_tokens", 0)
                 audio_tokens[index] = content["meta_info"].get("audio_tokens", 0)
                 video_tokens[index] = content["meta_info"].get("video_tokens", 0)
+
+                if emopulse_config and not input_probe_sent:
+                    for record in content["meta_info"].get("features", []):
+                        for position, vector in feature_record_vectors(record):
+                            step = int(position) + 1
+                            if step % request.emopulse.interval != 0 and step != prompt_tokens[index]:
+                                continue
+                            if step in input_feature_sent:
+                                continue
+                            event = emopulse_sse(
+                                content, request, emopulse_config, created,
+                                step, vector, "input_interval",
+                            )
+                            if event:
+                                input_feature_sent.add(step)
+                                yield event
+                    event = await input_probe_sse(
+                        self.tokenizer_manager, adapted_request, content,
+                        request, emopulse_config, created,
+                    )
+                    if event:
+                        yield event
+                    input_probe_sent = True
 
                 finish_reason = content["meta_info"].get("finish_reason", None)
                 finish_reason_type = finish_reason["type"] if finish_reason else None
@@ -2273,12 +2315,15 @@ class OpenAIServingChat(OpenAIServingBase):
                             break
                         pending.append(row)
                     for pulse_step, vector in reversed(pending):
-                        event = emopulse_sse(content, request, emopulse_config, created, pulse_step, vector)
+                        event = emopulse_sse(
+                            content, request, emopulse_config, created,
+                            pulse_step, vector, "output_interval",
+                        )
                         if event:
                             yield event
 
             if emopulse_config and request.emopulse.final_probe and not error_aborted and pulse_text:
-                event = await final_probe_sse(
+                event = await output_probe_sse(
                     self.tokenizer_manager, adapted_request, "".join(pulse_text),
                     content, request, emopulse_config, created,
                 )

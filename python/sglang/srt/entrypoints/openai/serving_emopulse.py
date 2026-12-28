@@ -14,6 +14,19 @@ from sglang.srt.entrypoints.openai.protocol import (
 logger = logging.getLogger(__name__)
 
 
+def feature_record_vectors(record):
+    """Decode one L56 feature-capture record into (position, vector) rows."""
+    if record.get("layer") != 56 or record.get("dtype") != "bfloat16":
+        return []
+    shape = record.get("shape") or []
+    if len(shape) != 2 or shape[1] != 5120:
+        return []
+    positions = record.get("positions") or []
+    raw = np.frombuffer(base64.b64decode(record["data"]), dtype="<u2")
+    rows = raw.astype(np.uint32).reshape(shape).view(np.float32)
+    return list(zip(positions, rows))
+
+
 def emopulse_sse(content, request, config, created, step, vector, source="decode"):
     try:
         readout = read_emopulse(vector, **config)
@@ -30,15 +43,15 @@ def emopulse_sse(content, request, config, created, step, vector, source="decode
     return f"event: emopulse\ndata: {chunk.model_dump_json()}\n\n"
 
 
-async def final_probe_sse(manager, adapted, reply, content, request, config, created):
-    """Use the training-time suffix window only for the final comparison."""
+async def probe_sse(manager, adapted, text, content, request, config, created, source):
+    """Read the training-time suffix probe after an input or output ends."""
     from sglang.srt.managers.io_struct import GenerateReqInput
 
     try:
         tok = manager.tokenizer
         prompt = adapted.text or tok.decode(adapted.input_ids, skip_special_tokens=False)
         suffix = tok.encode("I am noticing how this makes me feel.", add_special_tokens=False)
-        ids = tok.encode(prompt + reply.strip() + "\n", add_special_tokens=False) + suffix
+        ids = tok.encode(prompt + text.strip() + "\n", add_special_tokens=False) + suffix
         positions = list(range(len(ids) - len(suffix), len(ids)))
         probe = GenerateReqInput(
             input_ids=ids, sampling_params={"max_new_tokens": 0},
@@ -51,7 +64,15 @@ async def final_probe_sse(manager, adapted, reply, content, request, config, cre
                 raise ValueError("Unexpected L56 suffix capture")
             bits = np.frombuffer(base64.b64decode(record["data"]), dtype="<u2")
             vector = (bits.astype(np.uint32) << 16).view(np.float32).reshape(9, 5120).mean(0)
-            return emopulse_sse(content, request, config, created, content["meta_info"]["completion_tokens"], vector, "suffix_mean")
+            return emopulse_sse(content, request, config, created, content["meta_info"].get("completion_tokens", 0), vector, source)
     except Exception:
-        logger.exception("Final EmoPulse probe unavailable")
+        logger.exception("EmoPulse %s unavailable", source)
     return None
+
+
+async def input_probe_sse(manager, adapted, content, request, config, created):
+    return await probe_sse(manager, adapted, "", content, request, config, created, "input_probe")
+
+
+async def output_probe_sse(manager, adapted, reply, content, request, config, created):
+    return await probe_sse(manager, adapted, reply, content, request, config, created, "output_probe")
