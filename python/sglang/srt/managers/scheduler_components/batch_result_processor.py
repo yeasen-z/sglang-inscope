@@ -1065,7 +1065,7 @@ class SchedulerBatchResultProcessor:
             # sparse transport with output t+1, and label the actual input t.
             if req.emopulse_interval and not is_spec and logits_output.emopulse_l56 is not None:
                 step = len(req.output_ids) - 1
-                if step > 0 and (step % req.emopulse_interval == 0 or req.finished()):
+                if step > 0:
                     if req.customized_info is None:
                         req.customized_info = {}
                     rows = req.customized_info.setdefault("emopulse_l56", [])

@@ -1342,9 +1342,7 @@ class OpenAIServingChat(OpenAIServingBase):
         input_feature_capture = None
         if request.emopulse and request.emopulse.enabled and processed_messages.prompt_ids:
             prompt_len = len(processed_messages.prompt_ids)
-            positions = list(range(7, prompt_len, 8))
-            if prompt_len - 1 not in positions:
-                positions.append(prompt_len - 1)
+            positions = list(range(prompt_len))
             input_feature_capture = {
                 "layers": [56],
                 "positions": {"mode": "explicit", "index": positions},
@@ -2124,6 +2122,8 @@ class OpenAIServingChat(OpenAIServingBase):
         pulse_text = []
         input_probe_sent = False
         input_feature_sent = set()
+        input_vectors = []
+        output_vectors = []
         routed_experts = {}
         cached_tokens_details = {}
         spec_tokens_details = {}
@@ -2181,13 +2181,15 @@ class OpenAIServingChat(OpenAIServingBase):
                     for record in content["meta_info"].get("features", []):
                         for position, vector in feature_record_vectors(record):
                             step = int(position) + 1
-                            if step % request.emopulse.interval != 0 and step != prompt_tokens[index]:
+                            input_vectors.append(vector)
+                            if step % request.emopulse.interval != 0:
                                 continue
                             if step in input_feature_sent:
                                 continue
+                            mean_vector = sum(input_vectors[-15:]) / min(15, len(input_vectors))
                             event = emopulse_sse(
                                 content, request, emopulse_config, created,
-                                step, vector, "input_interval",
+                                step, mean_vector, "input_interval",
                             )
                             if event:
                                 input_feature_sent.add(step)
@@ -2315,9 +2317,13 @@ class OpenAIServingChat(OpenAIServingBase):
                             break
                         pending.append(row)
                     for pulse_step, vector in reversed(pending):
+                        output_vectors.append(vector)
+                        if pulse_step % request.emopulse.interval != 0:
+                            continue
+                        mean_vector = sum(output_vectors[-15:]) / min(15, len(output_vectors))
                         event = emopulse_sse(
                             content, request, emopulse_config, created,
-                            pulse_step, vector, "output_interval",
+                            pulse_step, mean_vector, "output_interval",
                         )
                         if event:
                             yield event
