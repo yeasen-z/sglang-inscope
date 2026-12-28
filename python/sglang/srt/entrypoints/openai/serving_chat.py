@@ -77,6 +77,8 @@ from sglang.srt.entrypoints.openai.protocol import (
     TopLogprob,
 )
 from sglang.srt.entrypoints.openai.serving_base import OpenAIServingBase
+from sglang.srt.entrypoints.openai.serving_emopulse import emopulse_sse
+from sglang.srt.emopulse_readout import config_from_request
 from sglang.srt.entrypoints.openai.sse_utils import build_sse_content
 from sglang.srt.entrypoints.openai.usage_processor import UsageProcessor
 from sglang.srt.entrypoints.openai.utils import (
@@ -1353,7 +1355,7 @@ class OpenAIServingChat(OpenAIServingBase):
             bootstrap_room=request.bootstrap_room,
             routed_dp_rank=effective_routed_dp_rank,
             disagg_prefill_dp_rank=request.disagg_prefill_dp_rank,
-            return_hidden_states=request.return_hidden_states,
+            return_hidden_states=("last" if request.emopulse and request.emopulse.enabled else request.return_hidden_states),
             return_routed_experts=request.return_routed_experts,
             routed_experts_start_len=request.routed_experts_start_len,
             rid=request.rid,
@@ -2092,6 +2094,7 @@ class OpenAIServingChat(OpenAIServingBase):
         completion_tokens = {}
         cached_tokens = {}
         hidden_states = {}
+        emopulse_config = config_from_request(request)
         routed_experts = {}
         cached_tokens_details = {}
         spec_tokens_details = {}
@@ -2244,6 +2247,11 @@ class OpenAIServingChat(OpenAIServingBase):
                     completion_tokens=completion_tokens,
                 ):
                     yield chunk
+
+                if emopulse_config and content.get("meta_info", {}).get("completion_tokens", 0) % emopulse_config["interval"] == 0:
+                    event = emopulse_sse(content=content, request=request, config=emopulse_config, created=created)
+                    if event:
+                        yield event
 
             # Send finish_reason chunks for each index that completed
             for idx, finish_reason_data in finish_reasons.items():

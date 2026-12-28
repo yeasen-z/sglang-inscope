@@ -902,6 +902,13 @@ def _has_message_level_tools(messages: Any) -> bool:
     )
 
 
+class EmoPulseRequest(BaseModel):
+    enabled: bool = False
+    interval: int = Field(default=8, ge=1, le=256)
+    bank_path: Optional[str] = None
+    head_dir: Optional[str] = None
+
+
 class ChatCompletionRequest(PDRoutingFields):
     _response_parser_prefix: str = PrivateAttr(default="")
     _response_parser_grammar_start: Optional[str] = PrivateAttr(default=None)
@@ -948,6 +955,7 @@ class ChatCompletionRequest(PDRoutingFields):
     )  # noqa
     parallel_tool_calls: bool = True
     return_hidden_states: Union[bool, Literal["last"]] = False
+    emopulse: Optional[EmoPulseRequest] = None
     return_routed_experts: bool = False
     routed_experts_start_len: int = 0
     return_cached_tokens_details: bool = False
@@ -1350,12 +1358,15 @@ class DeltaMessage(BaseModel):
     reasoning_content: Optional[str] = None
     tool_calls: Optional[List[ToolCall]] = Field(default=None, examples=[None])
     hidden_states: Optional[object] = None
+    emopulse: Optional[Dict[str, Any]] = None
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         data = handler(self)
         if self.hidden_states is None:
             data.pop("hidden_states", None)
+        if self.emopulse is None:
+            data.pop("emopulse", None)
         return data
 
 
