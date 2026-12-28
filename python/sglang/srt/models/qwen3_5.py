@@ -1863,6 +1863,9 @@ class Qwen3_5ForCausalLM(nn.Module):
             self.norm = PPMissingLayer()
 
         self.layers_to_capture = []
+        self.emopulse = os.getenv("SGLANG_EMOPULSE_DECODE") == "1"
+        if self.emopulse and (self.pp_group.world_size != 1 or self.end_layer <= 56):
+            raise ValueError("EmoPulse requires PP=1 and residual boundary 56")
 
     def _build_embed_tokens(self, config: Qwen3_5TextConfig) -> nn.Module:
         """Embedding sharding hook for models reusing this backbone."""
@@ -1941,9 +1944,20 @@ class Qwen3_5ForCausalLM(nn.Module):
             )
 
         aux_hidden_states = AuxHiddenStateList()
+        # Same pre-norm boundary as InScope prefill. Keep draft states separate.
+        pulse = (
+            AuxHiddenStateList()
+            if self.emopulse and forward_batch.forward_mode.is_decode()
+            else None
+        )
         # Pass through decoder layers
         for layer_idx in range(self.start_layer, self.end_layer):
             layer = self.layers[layer_idx]
+            collector = aux_hidden_states if getattr(layer, "_is_layer_to_capture", False) else None
+            if pulse is not None and layer_idx == 56:
+                if collector is not None:
+                    raise ValueError("EmoPulse does not support speculative decoding")
+                collector = pulse
             with get_global_expert_distribution_recorder().with_current_layer(
                 layer_idx
             ):
@@ -1954,11 +1968,7 @@ class Qwen3_5ForCausalLM(nn.Module):
                     captured_last_layer_outputs=feature_capture.layer_capture_accumulator(
                         layer=layer_idx,
                         recorder=forward_batch.feature_capture_recorder,
-                        auxiliary_accumulator=(
-                            aux_hidden_states
-                            if getattr(layer, "_is_layer_to_capture", False)
-                            else None
-                        ),
+                        auxiliary_accumulator=collector,
                     ),
                 )
 
@@ -1990,6 +2000,8 @@ class Qwen3_5ForCausalLM(nn.Module):
             skip_empty=True,
         )
 
+        if pulse is not None:
+            (forward_batch.emopulse_l56,) = pulse
         if len(aux_hidden_states) == 0:
             return hidden_states
 

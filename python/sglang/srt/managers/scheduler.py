@@ -3027,6 +3027,7 @@ class Scheduler(
                 token_indices_to_pool=recv_req.token_indices_to_pool,
             )
             req.tokenizer = self.tokenizer
+            req.emopulse_interval = recv_req.emopulse_interval
 
             if radix_native_session:
                 req.session_generation = self.tree_cache.ensure_session_generation(

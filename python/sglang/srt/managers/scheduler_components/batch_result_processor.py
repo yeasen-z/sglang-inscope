@@ -1061,6 +1061,17 @@ class SchedulerBatchResultProcessor:
                     i, req, logits_output, accept_len=new_accept_len
                 )
 
+            # Decode consumes generated token t while sampling t+1. Align the
+            # sparse transport with output t+1, and label the actual input t.
+            if req.emopulse_interval and not is_spec and logits_output.emopulse_l56 is not None:
+                step = len(req.output_ids) - 1
+                if step > 0 and (step % req.emopulse_interval == 0 or req.finished()):
+                    if req.customized_info is None:
+                        req.customized_info = {}
+                    rows = req.customized_info.setdefault("emopulse_l56", [])
+                    rows.extend([None] * (step + 1 - len(rows)))
+                    rows[step] = (step, logits_output.emopulse_l56[i].float().cpu().numpy())
+
             if req.return_hidden_states and logits_output.hidden_states is not None:
                 # hidden_states is [bs * stride, hidden_dim], one row per emitted
                 # token; speculative workers record their padded row width.

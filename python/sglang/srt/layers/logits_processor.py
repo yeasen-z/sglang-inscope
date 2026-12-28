@@ -287,6 +287,7 @@ class LogitsProcessorOutput:
     auxiliary_device_output: Optional[DeviceAuxiliaryOutput] = None
     # Kept separate because ModelRunner.sample() clears auxiliary_device_output.
     feature_device_output: Optional[DeviceAuxiliaryOutput] = None
+    emopulse_l56: Optional[torch.Tensor] = None
 
     def finalize_input_logprobs(self) -> None:
         if self.input_logprobs_copy_done is None:
@@ -545,6 +546,7 @@ class LogitsProcessor(nn.Module):
         hidden_states_before_norm: Optional[torch.Tensor] = None,
     ) -> LogitsProcessorOutput:
         # Extract MIS / setwise indices before ForwardBatch → LogitsMetadata conversion
+        emopulse_l56 = getattr(logits_metadata, "emopulse_l56", None)
         multi_item_delimiter_indices = None
         token_indices_to_pool = None
         if isinstance(logits_metadata, ForwardBatch):
@@ -640,6 +642,7 @@ class LogitsProcessor(nn.Module):
             return LogitsProcessorOutput(
                 next_token_logits=sampled_logits,
                 hidden_states=hidden_states_to_store,
+                emopulse_l56=emopulse_l56,
                 mm_input_embeds=logits_metadata.mm_input_embeds,
             )
 

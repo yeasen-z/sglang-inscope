@@ -261,6 +261,7 @@ class GenerateReqInput:
     return_hidden_states: Union[
         List[ReturnHiddenStatesMode], ReturnHiddenStatesMode
     ] = False
+    emopulse_interval: int = 0
     # Request-scoped hidden-feature capture contract. For batched requests this
     # can be one shared mapping or one optional mapping per request.
     feature_capture: Optional[
@@ -1028,6 +1029,7 @@ class GenerateReqInput:
             return_flat_raw_top_logprobs_b64=self.return_flat_raw_top_logprobs_b64,
             stream=self.stream,
             log_metrics=self.log_metrics,
+            emopulse_interval=self.emopulse_interval,
             return_hidden_states=(
                 self.return_hidden_states[i]
                 if isinstance(self.return_hidden_states, list)
@@ -1132,6 +1134,7 @@ class TokenizedGenerateReqInput(BaseReq, kw_only=True):
 
     # Whether to return hidden states
     return_hidden_states: ReturnHiddenStatesMode = False
+    emopulse_interval: int = 0
 
     # Validated after tokenization; positions are absolute prompt-token indices.
     feature_capture: Optional[FeatureRequestSpec] = None

@@ -77,7 +77,7 @@ from sglang.srt.entrypoints.openai.protocol import (
     TopLogprob,
 )
 from sglang.srt.entrypoints.openai.serving_base import OpenAIServingBase
-from sglang.srt.entrypoints.openai.serving_emopulse import emopulse_sse
+from sglang.srt.entrypoints.openai.serving_emopulse import emopulse_sse, final_probe_sse
 from sglang.srt.emopulse_readout import config_from_request
 from sglang.srt.entrypoints.openai.sse_utils import build_sse_content
 from sglang.srt.entrypoints.openai.usage_processor import UsageProcessor
@@ -1068,6 +1068,11 @@ class OpenAIServingChat(OpenAIServingBase):
 
     def _validate_request(self, request: ChatCompletionRequest) -> str | None:
         """Validate that the input is valid."""
+        if request.emopulse and request.emopulse.enabled:
+            try:
+                config_from_request(request)
+            except (ValueError, OSError, KeyError) as exc:
+                return str(exc)
         if not request.messages:
             return "Messages cannot be empty."
 
@@ -1355,7 +1360,10 @@ class OpenAIServingChat(OpenAIServingBase):
             bootstrap_room=request.bootstrap_room,
             routed_dp_rank=effective_routed_dp_rank,
             disagg_prefill_dp_rank=request.disagg_prefill_dp_rank,
-            return_hidden_states=("last" if request.emopulse and request.emopulse.enabled else request.return_hidden_states),
+            return_hidden_states=request.return_hidden_states,
+            emopulse_interval=(
+                request.emopulse.interval if request.emopulse and request.emopulse.enabled else 0
+            ),
             return_routed_experts=request.return_routed_experts,
             routed_experts_start_len=request.routed_experts_start_len,
             rid=request.rid,
@@ -2095,6 +2103,8 @@ class OpenAIServingChat(OpenAIServingBase):
         cached_tokens = {}
         hidden_states = {}
         emopulse_config = config_from_request(request)
+        pulse_step = 0
+        pulse_text = []
         routed_experts = {}
         cached_tokens_details = {}
         spec_tokens_details = {}
@@ -2248,10 +2258,32 @@ class OpenAIServingChat(OpenAIServingBase):
                 ):
                     yield chunk
 
-                if emopulse_config and content.get("meta_info", {}).get("completion_tokens", 0) % emopulse_config["interval"] == 0:
-                    event = emopulse_sse(content=content, request=request, config=emopulse_config, created=created)
-                    if event:
-                        yield event
+                if emopulse_config:
+                    if request.emopulse.final_probe:
+                        if get_serving().incremental_streaming_output:
+                            pulse_text.append(content["text"])
+                        else:
+                            pulse_text = [content["text"]]
+                    rows = content["meta_info"].get("emopulse_l56", [])
+                    pending = []
+                    for row in reversed(rows):
+                        if row is None:
+                            continue
+                        if row[0] <= pulse_step:
+                            break
+                        pending.append(row)
+                    for pulse_step, vector in reversed(pending):
+                        event = emopulse_sse(content, request, emopulse_config, created, pulse_step, vector)
+                        if event:
+                            yield event
+
+            if emopulse_config and request.emopulse.final_probe and not error_aborted and pulse_text:
+                event = await final_probe_sse(
+                    self.tokenizer_manager, adapted_request, "".join(pulse_text),
+                    content, request, emopulse_config, created,
+                )
+                if event:
+                    yield event
 
             # Send finish_reason chunks for each index that completed
             for idx, finish_reason_data in finish_reasons.items():

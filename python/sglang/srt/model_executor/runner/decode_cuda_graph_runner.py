@@ -2039,6 +2039,11 @@ class DecodeCudaGraphRunner(BaseCudaGraphRunner):
                 output,
                 next_token_logits=next_token_logits,
                 full_logits=full_logits,
+                emopulse_l56=(
+                    output.emopulse_l56[: self.raw_num_token]
+                    if output.emopulse_l56 is not None
+                    else None
+                ),
                 hidden_states=(
                     output.hidden_states[: self.raw_num_token]
                     if output.hidden_states is not None

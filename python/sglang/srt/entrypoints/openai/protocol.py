@@ -903,6 +903,8 @@ def _has_message_level_tools(messages: Any) -> bool:
 
 
 class EmoPulseRequest(BaseModel):
+    layer: Literal[56] = 56
+    final_probe: bool = False
     enabled: bool = False
     interval: int = Field(default=8, ge=1, le=256)
     bank_path: Optional[str] = None

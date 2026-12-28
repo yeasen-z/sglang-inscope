@@ -575,6 +575,7 @@ class ForwardBatch(ForwardBatchDeepSeekMHAMixin):
     feature_capture_requested: bool = False
     feature_capture_plan: Tuple[SlotPlan, ...] = ()
     feature_capture_recorder: Optional[FeatureCaptureRecorder] = None
+    emopulse_l56: Optional[torch.Tensor] = None
     # Whether this batch is prefill-only (no token generation needed)
     is_prefill_only: bool = False
     spec_algorithm: SpeculativeAlgorithm = None

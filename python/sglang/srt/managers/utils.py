@@ -198,6 +198,9 @@ class GenerationBatchResult:
             self.logits_output.hidden_states = _async_d2h(
                 self.logits_output.hidden_states
             )
+        # Copy before the next overlapping replay reuses the graph output.
+        if self.logits_output.emopulse_l56 is not None:
+            self.logits_output.emopulse_l56 = _async_d2h(self.logits_output.emopulse_l56)
         self.next_token_ids = _async_d2h(self.next_token_ids)
 
         if self.accept_lens is not None:
